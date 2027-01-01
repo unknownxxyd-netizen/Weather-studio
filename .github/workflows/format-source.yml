@@ -1,0 +1,35 @@
+name: Format source for readability
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "worker.js"
+      - "index.html"
+      - "README.md"
+      - ".github/workflows/format-source.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Format source without minifying
+        run: npx --yes prettier@3 --write worker.js index.html README.md
+      - name: Commit formatted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git add worker.js index.html README.md
+            git commit -m "Format Weather Studio source for readability"
+            git push
+          fi
