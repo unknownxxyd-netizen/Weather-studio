@@ -1,20 +1,17 @@
-name: Format source for readability
+name: Assemble and format complete source
 
 on:
   push:
     branches: [main]
     paths:
-      - "worker.js"
-      - "index.html"
-      - "README.md"
-      - ".github/workflows/format-source.yml"
+      - "source-parts/READY"
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  format:
+  assemble:
     if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:
@@ -22,14 +19,40 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Format source without minifying
+      - name: Reassemble complete Worker source and extract readable HTML
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const vm = require('node:vm');
+          const parts = fs.readdirSync('source-parts').filter(x => x.startsWith('worker.js.')).sort();
+          if (!parts.length) throw new Error('No source chunks found');
+          const source = parts.map(x => fs.readFileSync('source-parts/' + x, 'utf8')).join('');
+          if (Buffer.byteLength(source, 'utf8') < 300000) throw new Error('Reassembled source is unexpectedly short');
+          fs.writeFileSync('worker.js', source, 'utf8');
+          const marker = source.indexOf('<!doctype html>');
+          if (marker < 0) throw new Error('Embedded HTML document not found');
+          const start = source.lastIndexOf('"', marker);
+          let end = marker, escaped = false;
+          for (; end < source.length; end++) {
+            const ch = source[end];
+            if (escaped) { escaped = false; continue; }
+            if (ch === String.fromCharCode(92)) { escaped = true; continue; }
+            if (ch === '"') break;
+          }
+          if (start < 0 || end >= source.length) throw new Error('Could not isolate embedded HTML string');
+          const html = vm.runInNewContext(source.slice(start, end + 1));
+          if (!html.startsWith('<!doctype html>')) throw new Error('HTML extraction failed');
+          fs.writeFileSync('index.html', html, 'utf8');
+          console.log('Worker bytes:', Buffer.byteLength(source), 'HTML bytes:', Buffer.byteLength(html));
+          NODE
+      - name: Expand source formatting (never minify)
         run: npx --yes prettier@3 --write worker.js index.html README.md
-      - name: Commit formatted files
+      - name: Remove temporary upload chunks
+        run: rm -rf source-parts
+      - name: Commit complete readable source
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet; then
-            git add worker.js index.html README.md
-            git commit -m "Format Weather Studio source for readability"
-            git push
-          fi
+          git add -A
+          git commit -m "Store complete readable Weather Studio source"
+          git push
